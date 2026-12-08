@@ -317,7 +317,8 @@ query, so `Hanscom AFB` and `Hanscom Air Force Base` land on the same key.
 npm install
 node scripts/build-gazetteer.mjs <dir with GeoNames dumps>   # ~10 min, run when refreshing data
 node scripts/build-app.mjs                                    # instant
-node test/run-tests.mjs
+node test/run-tests.mjs                                        # the resolver, needs the data
+node test/table-tests.mjs                                     # the file reader, needs nothing
 ```
 
 The data step needs `allCountries.txt`, `admin1CodesASCII.txt`, `admin2Codes.txt` and

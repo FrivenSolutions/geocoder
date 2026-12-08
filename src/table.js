@@ -40,8 +40,25 @@ export function sniffDelimiter(text) {
                 consistent++;
             }
         }
-        // A delimiter that appears the same number of times on every line is the real one.
-        const score = total === 0 ? -1 : consistent * 1000 + total;
+        /**
+         * A delimiter absent from the first line is content, not a delimiter.
+         *
+         * "ABANCAY||PER" in a one-column file is the documented combined format, and counting
+         * separators cannot tell it apart from three pipe-delimited fields - both are two
+         * pipes on every data line. The header settles it. A genuinely pipe-delimited file
+         * names its columns "City|State|Country"; a one-column file's header is "Location",
+         * with no pipe in it, so a pipe that appears only below the header is part of the
+         * values.
+         *
+         * Getting this wrong was quiet and expensive: the column split three ways, the
+         * combined value was rebuilt comma-joined as "ABANCAY,,PER", every row failed for
+         * want of a country, and the cell no longer matched the source it had to join back
+         * to. Nothing in the output said a delimiter had been guessed.
+         *
+         * With no header the first data line is tested instead, which is the right test for
+         * that file too: its fields are delimited on every line or on none.
+         */
+        const score = total === 0 || first === 0 ? -1 : consistent * 1000 + total;
         if (score > bestScore) {
             bestScore = score;
             best = d;
@@ -170,30 +187,63 @@ export function toCsv(rows) {
 }
 
 /**
+ * Header names per role, exact forms apart from loose ones.
+ *
+ * The two are tested in separate passes - every role's exact name before any role's loose
+ * substring - because a loose match on the wrong column is silent and total. A file with
+ * "LocationUID" and "Location" had the UID claim the combined role, since both contain
+ * "location" and the UID comes first; every row then tried to geocode "L-1" and failed for
+ * want of a country. Ranking an exact "Location" above a substring hit settles it without
+ * forbidding either name.
+ */
+const PATTERNS = {
+    city: {
+        exact: /^(city|town|municipality|locality|city[_ ]?name|ciudad|ville|stadt)$/i,
+        loose: /city/i,
+    },
+    state: {
+        exact: /^(state|province|prov|region|prefecture|subdivision|admin1?|st|state[_ ]?code|state[_ ]?name)$/i,
+        loose: /state|province/i,
+    },
+    county: {
+        exact: /^(county|parish|borough|district|admin2)$/i,
+        loose: /county|parish/i,
+    },
+    country: {
+        exact: /^(country|nation|ctry|country[_ ]?code|country[_ ]?name|iso|iso2|iso3)$/i,
+        loose: /country|nation/i,
+    },
+    combined: {
+        exact: /^(location|address|place|site|origin|destination|full[_ ]?address|city[_ ]?state[_ ]?country)$/i,
+        loose: /location|address/i,
+    },
+};
+
+/** True where a header reads as a county, by either form - used to keep it out of `state`. */
+function looksLikeCounty(name) {
+    return PATTERNS.county.exact.test(name) || PATTERNS.county.loose.test(name);
+}
+
+/**
  * Guesses which columns hold what.
  *
  * Only ever a starting point - every guess is shown in a dropdown the user can change before
  * anything runs, because a wrong guess here would quietly geocode the wrong column.
  */
-const PATTERNS = {
-    city: /^(city|town|municipality|locality|city[_ ]?name|ciudad|ville|stadt)$|city/i,
-    state: /^(state|province|prov|region|prefecture|subdivision|admin1?|st|state[_ ]?code|state[_ ]?name)$|state|province/i,
-    county: /^(county|parish|borough|district|admin2)$|county|parish/i,
-    country: /^(country|nation|ctry|country[_ ]?code|country[_ ]?name|iso|iso2|iso3)$|country|nation/i,
-    combined: /^(location|address|place|site|origin|destination|full[_ ]?address|city[_ ]?state[_ ]?country)$|location|address/i,
-};
-
 export function detectColumns(headers) {
     const found = { city: -1, state: -1, county: -1, country: -1, combined: -1 };
-    for (const role of Object.keys(PATTERNS)) {
-        for (let i = 0; i < headers.length; i++) {
-            const name = String(headers[i] || "").trim();
-            if (!name) {
+    for (const pass of ["exact", "loose"]) {
+        for (const role of Object.keys(PATTERNS)) {
+            if (found[role] >= 0) {
                 continue;
             }
-            if (PATTERNS[role].test(name)) {
+            for (let i = 0; i < headers.length; i++) {
+                const name = String(headers[i] || "").trim();
+                if (!name || !PATTERNS[role][pass].test(name)) {
+                    continue;
+                }
                 // County must not steal a header that is really the state, and vice versa.
-                if (role === "state" && PATTERNS.county.test(name)) {
+                if (role === "state" && looksLikeCounty(name)) {
                     continue;
                 }
                 if (found[role] < 0) {
@@ -239,9 +289,13 @@ export function looksLikeHeader(row) {
     if (numeric > row.length / 2) {
         return false;
     }
-    for (const pattern of Object.values(PATTERNS)) {
-        if (row.some((c) => pattern.test(String(c || "").trim()))) {
-            return true;
+    // Either form counts here: this only asks whether the row reads as titles at all, not
+    // which column is which, so a loose hit is as good an answer as an exact one.
+    for (const role of Object.values(PATTERNS)) {
+        for (const pattern of [role.exact, role.loose]) {
+            if (row.some((c) => pattern.test(String(c || "").trim()))) {
+                return true;
+            }
         }
     }
     return false;
