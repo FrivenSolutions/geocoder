@@ -21,7 +21,7 @@ ARG DATA_URL=https://github.com/FrivenSolutions/geocoder/releases/latest/downloa
 RUN apk add --no-cache unzip
 WORKDIR /build
 ADD ${DATA_URL} geocoder-data.zip
-# 288 MB of shards gzip to about a third of that. Only the .gz files are kept: nginx serves
+# 305 MB of shards gzip to 89 MB, under a third. Only the .gz files are kept: nginx serves
 # them as-is to every browser (all of which accept gzip) and decompresses on the fly for the
 # rare client that does not, so the image does not carry the data twice.
 RUN unzip -q geocoder-data.zip \

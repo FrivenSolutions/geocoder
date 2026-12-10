@@ -2461,7 +2461,7 @@ async function run() {
 
     /**
      * Which shards this file needs. Resolving the country first is what lets a US-only file
-     * load 26 MB instead of 288 MB.
+     * load 27 MB instead of 305 MB.
      *
      * The parsed fields are deliberately NOT kept from this pass. Holding them costs about
      * 110 MB per million rows, and recomputing each one in the second pass costs a string

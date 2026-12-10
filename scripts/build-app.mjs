@@ -10,7 +10,7 @@
  * the page works with no server at all. That is the whole point of this build - if it ever
  * needs a bundler, something has gone wrong with the design.
  *
- * The place data is NOT inlined. It is 244 MB, and only the countries a given file names are
+ * The place data is NOT inlined. It is 305 MB, and only the countries a given file names are
  * ever loaded; those arrive as script tags from the data folder beside this HTML.
  */
 

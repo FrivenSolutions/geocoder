@@ -17,7 +17,7 @@ bases, airports, ports and rail terminals.
 
 The app is in the repository; the place data is not. Two steps:
 
-1. Download `geocoder-data.zip` from the [latest release][releases] (84 MB).
+1. Download `geocoder-data.zip` from the [latest release][releases] (91 MB).
 2. Unzip it into `dist/`, so that `dist/data/` sits next to `dist/geocoder.html`.
 
 ```
@@ -62,7 +62,7 @@ Same column detection as the page, with overrides where the guess is wrong:
 [releases]: https://github.com/FrivenSolutions/geocoder/releases/latest
 
 The data is a release asset rather than a committed file because Git keeps every version of
-everything forever. At 288 MB unpacked, each rebuild would add another 288 MB to the
+everything forever. At 305 MB unpacked, each rebuild would add another 305 MB to the
 repository's history permanently — deleted or not — and two refreshes would put a clone near a
 gigabyte. Git LFS has the same problem in a different shape: GitHub's free tier allows 1 GB of
 LFS storage and 1 GB of monthly bandwidth, so this data would allow four versions and about
@@ -83,8 +83,8 @@ clone does not need it. To pin a data version, pass
 
 The container is only nginx serving static files. Geocoding still runs in each visitor's
 browser, so uploaded spreadsheets never reach the server and a single small host can serve
-anyone. Shards are stored gzipped: the image carries 84 MB of data rather than 288 MB, and a US
-lookup downloads 7 MB instead of 26 MB. To update, `git pull` and run the
+anyone. Shards are stored gzipped: the image carries 89 MB of data rather than 305 MB, and a US
+lookup downloads 8 MB instead of 27 MB. To update, `git pull` and run the
 same command again.
 
 ### Two output shapes
