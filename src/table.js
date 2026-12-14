@@ -217,6 +217,13 @@ const PATTERNS = {
         exact: /^(location|address|place|site|origin|destination|full[_ ]?address|city[_ ]?state[_ ]?country)$/i,
         loose: /location|address/i,
     },
+    // Before nothing in particular: no other role's pattern matches a ZIP header, and none of
+    // these matches theirs. "Zip" alone is loose enough to be safe, since no header says zip
+    // and means anything else.
+    zip: {
+        exact: /^(zip|zip[_ ]?code|zipcode|zip5|zip[_ ]?\+?4|postal|postal[_ ]?code|postcode|post[_ ]?code)$/i,
+        loose: /zip|postal|postcode/i,
+    },
 };
 
 /** True where a header reads as a county, by either form - used to keep it out of `state`. */
@@ -231,7 +238,7 @@ function looksLikeCounty(name) {
  * anything runs, because a wrong guess here would quietly geocode the wrong column.
  */
 export function detectColumns(headers) {
-    const found = { city: -1, state: -1, county: -1, country: -1, combined: -1 };
+    const found = { city: -1, state: -1, county: -1, country: -1, combined: -1, zip: -1 };
     for (const pass of ["exact", "loose"]) {
         for (const role of Object.keys(PATTERNS)) {
             if (found[role] >= 0) {
@@ -244,6 +251,11 @@ export function detectColumns(headers) {
                 }
                 // County must not steal a header that is really the state, and vice versa.
                 if (role === "state" && looksLikeCounty(name)) {
+                    continue;
+                }
+                // "Postal Address" is the combined column, not a ZIP: the ZIP takes only a
+                // header nothing else has claimed.
+                if (role === "zip" && Object.values(found).includes(i)) {
                     continue;
                 }
                 if (found[role] < 0) {

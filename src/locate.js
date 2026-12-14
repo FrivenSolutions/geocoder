@@ -18,7 +18,7 @@
  */
 
 import { fold, foldAdmin } from "./fold.js";
-import { getIndex, getShard } from "./gazetteer.js";
+import { getIndex, getShard, getZips } from "./gazetteer.js";
 
 /**
  * Places that no longer stand: abandoned, destroyed, historical, a former capital, and the
@@ -519,6 +519,9 @@ export function describeStatus(result) {
     if (result.onlyInhabited) {
         notes.push("Check: chosen as many times larger than the other candidates");
     }
+    if (result.zipNote) {
+        notes.push(result.zipNote);
+    }
     if (result.adjusted) {
         notes.push("Check: " + result.adjusted);
     }
@@ -539,7 +542,8 @@ export function resultCells(result) {
 }
 
 /**
- * Resolves one location.
+ * Resolves one location by its place name, ignoring any ZIP. locate() below decides whether the
+ * ZIP outranks this.
  *
  * `input` carries the fields already separated: city, state, county and country. The caller is
  * responsible for splitting a combined column, because only the caller knows whether the
@@ -548,7 +552,7 @@ export function resultCells(result) {
  * The shard for the country must already be loaded; resolveCountry() answers which one that is
  * without any shard, which is what lets the app load only what a file actually needs.
  */
-export function locate(input, options) {
+function locatePlace(input, options) {
     const opts = options || {};
     const idx = getIndex();
     const parts = [input.city, input.state, input.county, input.country];
@@ -877,7 +881,7 @@ export function locate(input, options) {
                 };
             }
         }
-        return { error: 'Cannot find "' + describeInput(parts) + '" - no place of that name is in ' + countryCode };
+        return { error: 'Cannot find "' + describeInput(parts) + '" - no place of that name is in ' + countryCode, notFound: true };
     }
 
     let matches = candidates;
@@ -947,6 +951,27 @@ export function locate(input, options) {
     matches = matches.filter((row) => tierOf(idx.fcc[shard.fc[row]]) === best);
     if (!matches.length) {
         return { error: 'Cannot find "' + describeInput(parts) + '" - internal error ranking candidates' };
+    }
+
+    /**
+     * A ZIP the row carries, too rough to stand in for the place, can still say which of two
+     * namesakes is meant. It runs before every population rule because it is the row's own
+     * data rather than a guess about it, and it is on whenever a ZIP column is mapped.
+     *
+     * Nearest within 15 km and the next at least three times as far: measured on the 5,178
+     * US ZIPs whose town has a namesake in the same state, that decides 88%. Five times as far
+     * decides 86%, and the extra margin buys little - namesakes in one state are rarely close.
+     */
+    let nearZip = "";
+    if (matches.length > 1 && !allWithinTolerance(matches, shard, scale) && opts.near) {
+        const ranked = matches
+            .map((row) => ({ row, km: distanceKm(opts.near.lat, opts.near.lon, shard.lat[row] / scale, shard.lon[row] / scale) }))
+            .sort((a, b) => a.km - b.km);
+        if (ranked[0].km <= ZIP_PICK_KM && ranked[1].km >= ZIP_PICK_RATIO * Math.max(ranked[0].km, 0.5)) {
+            matches = [ranked[0].row];
+            nearZip = "chosen as the one of " + ranked.length + ' places called "' + cityText
+                + '" nearest ZIP ' + opts.near.zip;
+        }
     }
 
     const ambiguityLevel = opts.ambiguity || (opts.acceptDominant ? "dominant" : "none");
@@ -1102,7 +1127,197 @@ export function locate(input, options) {
         dominant: dominant,
         onlyInhabited: onlyInhabited,
         adjusted: adjusted,
+        zipNote: nearZip || undefined,
     };
+}
+
+/**
+ * How the ZIP is weighed against the place name. All three are measured, on GeoNames' 40,792
+ * US ZIPs whose post-office name is a gazetteer place in the same state.
+ *
+ * ZIP_AGREE_KM   a ZIP and a town this close are the same place. 98.7% of ZIPs sit within
+ *                20 km of their own town; the median is 1.8 km.
+ * ZIP_PICK_*     when a town has namesakes in the state, the nearest is taken only inside
+ *                15 km and with the next at least 3x as far - see locatePlace().
+ */
+const ZIP_AGREE_KM = 20;
+const ZIP_PICK_KM = 15;
+const ZIP_PICK_RATIO = 3;
+
+/** Bits in the ZIP table's flags, set by scripts/build-zips.mjs. */
+const ZIP_ESTIMATED = 1;
+const ZIP_SHARED = 2;
+const ZIP_MILITARY = 4;
+
+function distanceKm(lat1, lon1, lat2, lon2) {
+    const r = Math.PI / 180;
+    const a = Math.sin((lat2 - lat1) * r / 2) ** 2
+        + Math.cos(lat1 * r) * Math.cos(lat2 * r) * Math.sin((lon2 - lon1) * r / 2) ** 2;
+    return 12742 * Math.asin(Math.sqrt(a));
+}
+
+/**
+ * A ZIP cell as five digits, or null where it is not one.
+ *
+ * Spreadsheets damage ZIPs in two predictable ways. ZIP+4 is the full form and is simply cut to
+ * five. Excel reads "01810" as the number 1810 and drops the zero, which is every ZIP in New
+ * England, New Jersey and Puerto Rico; a three- or four-digit value in a US row can only be
+ * that, so the zeros go back - and the row says so, because it is a repair.
+ */
+export function normalizeZip(raw) {
+    const text = String(raw == null ? "" : raw).trim();
+    let m = text.match(/^(\d{5})(?:-?\d{4})?$/);
+    if (m) {
+        return { zip: m[1], restored: false };
+    }
+    m = text.match(/^(\d{3,4})(?:-\d{4})?$/);
+    if (m) {
+        return { zip: m[1].padStart(5, "0"), restored: true };
+    }
+    return null;
+}
+
+/** A result's note, added without hiding any note it already carries. */
+function withNote(result, note, check) {
+    if (!note) {
+        return result;
+    }
+    if (!isLocated(result)) {
+        return Object.assign({}, result, { error: result.error + " (" + note + ")" });
+    }
+    const field = check ? "adjusted" : "zipNote";
+    return Object.assign({}, result, { [field]: result[field] ? result[field] + "; " + note : note });
+}
+
+/**
+ * Resolves one location, from its ZIP where the ZIP is good enough and from its name otherwise.
+ *
+ * The ZIP comes first because it is finer than a town: Houston is one point in the gazetteer
+ * and 178 ZIPs at 100 different points, and across the 2,183 towns with several ZIPs their
+ * points spread a median 7 km apart. But only some ZIP points earn that, so the order is:
+ *
+ *  1. A usable ZIP that agrees with the town, or a row with no town: the ZIP's point.
+ *  2. A usable ZIP that contradicts the town: still the ZIP's point, marked "Check:", since
+ *     either field could be the wrong one and the ZIP is the more specific of the two.
+ *  3. A rough ZIP - estimated, or sharing its point with other ZIPs as PO boxes do: the town,
+ *     with the ZIP only choosing between namesakes; the ZIP's point only where the town is
+ *     not found at all, marked Approximate.
+ *  4. No usable ZIP: exactly as before. Springfield, USA stays ambiguous.
+ *
+ * A ZIP is read only for rows in the fifty states and DC. A postal-code column in a mixed file
+ * also holds German and French codes, and those rows are resolved by name, without comment.
+ */
+export function locate(input, options) {
+    const zipText = String(input.zip == null ? "" : input.zip).trim();
+    if (!zipText) {
+        return locatePlace(input, options);
+    }
+    const opts = options || {};
+    const idx = getIndex();
+    const stateText = String(input.state == null ? "" : input.state).trim();
+    const country = idx ? effectiveCountry(input.country || opts.defaultCountry || "", stateText) : null;
+    if (country === null || idx.ccc[country] !== "US") {
+        return locatePlace(input, opts);
+    }
+    const table = getZips("US");
+    if (!table) {
+        return withNote(locatePlace(input, opts), "ZIP " + zipText
+            + " not used - zip-US.js is missing from the data folder, so the place name was used", true);
+    }
+    const parsed = normalizeZip(zipText);
+    if (!parsed) {
+        return withNote(locatePlace(input, opts), '"' + zipText + '" is not a US ZIP code, so the place name was used', true);
+    }
+    const zip = parsed.zip;
+    const at = table.byZip.get(Number(zip));
+    if (at === undefined) {
+        return withNote(locatePlace(input, opts), "ZIP " + zip + " is not in the ZIP data, so the place name was used", true);
+    }
+    const flags = table.flags[at];
+    const poName = table.names[at];
+    if (flags & ZIP_MILITARY) {
+        return withNote(locatePlace(input, opts), "ZIP " + zip + " is military mail (" + poName
+            + "), a route rather than a place, so the place name was used", false);
+    }
+
+    const stateCode = table.states[table.state[at]];
+    const zipA1 = idx.a1ByCode.get("US." + stateCode);
+    const stateName = (zipA1 !== undefined && idx.a1n[zipA1]) || stateCode;
+    const county = table.counties[table.county[at]];
+    const lat = table.lat[at] / table.scale;
+    const lon = table.lon[at] / table.scale;
+    const near = { lat, lon, zip };
+    const zipLabel = "ZIP " + zip + " (" + poName + ", " + stateName + ")";
+    const repairs = [];
+    if (parsed.restored) {
+        repairs.push('read "' + zipText + '" as ZIP ' + zip + " - a leading zero had been lost");
+    }
+    if (stateText) {
+        const named = resolveSubdivision(stateText, "US");
+        if (named !== null && named !== zipA1) {
+            repairs.push('the row says "' + stateText + '" but ZIP ' + zip + " is in " + stateName);
+        }
+    }
+    const zipResult = (extra) => Object.assign({
+        lat: lat,
+        lon: lon,
+        place: "ZIP " + zip + ", " + [poName, county, stateName].filter(Boolean).join(", ") + ", US",
+        kind: "ZIP code centre",
+        code: "ZIP",
+    }, extra, { adjusted: repairs.concat(extra && extra.adjusted ? [extra.adjusted] : []).join("; ") || undefined });
+
+    const cityText = String(input.city == null ? "" : input.city).trim();
+    const rough = flags & (ZIP_ESTIMATED | ZIP_SHARED);
+    if (!rough) {
+        if (!cityText || fold(cityText) === fold(poName)) {
+            return zipResult();
+        }
+        const shard = getShard("US");
+        const sameName = (shard && shard.byName.get(fold(cityText))) || [];
+        const nearest = sameName
+            .filter((row) => shard.a1[row] === zipA1)
+            .reduce((best, row) => Math.min(best, distanceKm(lat, lon, shard.lat[row] / idx.scale, shard.lon[row] / idx.scale)), Infinity);
+        if (nearest <= ZIP_AGREE_KM) {
+            return zipResult();
+        }
+        // The name as written may have needed a repair to match - a number on the front, a
+        // trailing code - which only the full resolver knows how to make.
+        const byName = locatePlace(input, Object.assign({}, opts, { near }));
+        if (isLocated(byName) && distanceKm(lat, lon, byName.lat, byName.lon) <= ZIP_AGREE_KM) {
+            return zipResult();
+        }
+        const known = sameName.length > 0 || isLocated(byName) || !byName.notFound;
+        return zipResult({
+            adjusted: known
+                ? 'no "' + cityText + '" within ' + ZIP_AGREE_KM + " km of " + zipLabel
+                    + " - placed at the ZIP; check which of the two is right"
+                : 'no place called "' + cityText + '" is in the gazetteer - placed at ' + zipLabel,
+        });
+    }
+
+    const why = flags & ZIP_ESTIMATED
+        ? "GeoNames marks its point as estimated"
+        : "its point is shared with other ZIPs, as a PO box's is";
+    if (!cityText) {
+        return zipResult({ approximate: true, adjusted: "shown at ZIP " + zip + ", whose point is rough - " + why });
+    }
+    const byName = locatePlace(input, Object.assign({}, opts, { near }));
+    if (isLocated(byName)) {
+        const km = distanceKm(lat, lon, byName.lat, byName.lon);
+        const repaired = repairs.reduce((r, note) => withNote(r, note, true), byName);
+        return km > ZIP_AGREE_KM
+            ? withNote(repaired, '"' + cityText + '" is ' + Math.round(km) + " km from " + zipLabel
+                + " - the place name was used, because the ZIP's point is rough (" + why + ")", true)
+            : repaired;
+    }
+    if (byName.notFound) {
+        return zipResult({
+            approximate: true,
+            adjusted: 'no place called "' + cityText + '" found - shown at ' + zipLabel
+                + " instead, whose point is rough: " + why,
+        });
+    }
+    return withNote(byName, "ZIP " + zip + " did not settle it - " + why, false);
 }
 
 /**

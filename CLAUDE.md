@@ -11,6 +11,7 @@ turns the GeoNames dumps into the shards it reads.
 ```bash
 node scripts/build-app.mjs                                   # inline src/ into dist/geocoder.html, instant
 node scripts/build-gazetteer.mjs <dir with GeoNames dumps>   # ~10 min, only when refreshing data
+node scripts/build-zips.mjs <dir with GeoNames postal US.txt> # seconds; writes dist/data/zip-US.js
 node test/table-tests.mjs                                    # the file reader; needs nothing, runs in ms
 node test/run-tests.mjs                                      # the resolver; needs dist/data/
 node scripts/geocode.mjs in.csv out.csv [flags]              # streaming CLI, no row ceiling
@@ -64,6 +65,18 @@ beats an approximate one**:
 
 A population of 0 in GeoNames means **not recorded**, not uninhabited. 84% of US places have
 none. Any rule reading population is a real guess and must be labelled as one.
+
+## ZIP codes
+
+A mapped ZIP column changes the order for US rows: a ZIP whose point is precise and agrees
+with the town (a same-name place within 20 km) **outranks** the town, because it is finer.
+A ZIP that is estimated, or shares its point with other ZIPs (PO boxes), yields to the town
+and only breaks ties. A ZIP that contradicts the row is still used, marked `Check:`. The
+thresholds are measured — see the comments on `ZIP_AGREE_KM` in `locate.js`. Without a ZIP,
+nothing changes, and the sample output is byte-identical to before ZIPs existed.
+
+`zip-US.js` comes from GeoNames' **postal** export, not the place dump, and is built by its own
+script. Data downloads made before it existed lack it; the ZIP tests fail until it is built.
 
 ## Landmines, each of which has already cost a day
 

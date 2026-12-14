@@ -114,6 +114,7 @@ const ROLES = [
     ["state", "State / province", "Code or name. Leave unset where the country has none."],
     ["county", "County (optional)", "Only used to break a tie between two places of the same name."],
     ["country", "Country", "ISO alpha-3 preferred, alpha-2 and common names accepted."],
+    ["zip", "ZIP code (optional)", "US rows only. A ZIP that agrees with the town places the row at the ZIP's centre, which is finer than the town's."],
 ];
 
 function buildMapping() {
@@ -123,7 +124,7 @@ function buildMapping() {
     state.headers = headers;
     const guess = state.hasHeader
         ? detectColumns(headers)
-        : { city: -1, state: -1, county: -1, country: -1, combined: -1 };
+        : { city: -1, state: -1, county: -1, country: -1, combined: -1, zip: -1 };
 
     const box = el("mapping");
     box.textContent = "";
@@ -204,6 +205,7 @@ function fieldsFor(row, map) {
         if (map.country >= 0 && String(row[map.country] || "").trim()) {
             parts.country = row[map.country];
         }
+        parts.zip = map.zip >= 0 ? row[map.zip] : "";
         return parts;
     }
     return {
@@ -211,6 +213,7 @@ function fieldsFor(row, map) {
         state: map.state >= 0 ? row[map.state] : "",
         county: map.county >= 0 ? row[map.county] : "",
         country: map.country >= 0 ? row[map.country] : "",
+        zip: map.zip >= 0 ? row[map.zip] : "",
     };
 }
 
@@ -220,7 +223,7 @@ function renderPreview() {
     const table = el("preview");
     table.textContent = "";
     const head = document.createElement("tr");
-    for (const label of ["City / place", "State", "County", "Country"]) {
+    for (const label of ["City / place", "State", "County", "Country", "ZIP"]) {
         const th = document.createElement("th");
         th.textContent = label;
         head.appendChild(th);
@@ -229,7 +232,7 @@ function renderPreview() {
     for (const row of body) {
         const f = fieldsFor(row, map);
         const tr = document.createElement("tr");
-        for (const key of ["city", "state", "county", "country"]) {
+        for (const key of ["city", "state", "county", "country", "zip"]) {
             const td = document.createElement("td");
             td.textContent = String(f[key] || "").trim() || "-";
             if (!String(f[key] || "").trim()) {
@@ -411,6 +414,17 @@ async function run() {
         }
         done++;
     }
+    // The ZIP table is a separate file, loaded only when a ZIP column is mapped and the file
+    // has US rows. Missing, it is not fatal: those rows are placed by name and say why.
+    if (map.zip >= 0 && wanted.has("US")) {
+        el("progress").textContent = "Loading ZIP codes";
+        await pause();
+        try {
+            await loadZips("US");
+        } catch (err) {
+            console.warn(err.message);
+        }
+    }
 
     /**
      * Lookup mode emits one row per distinct location instead of one per input row, so the
@@ -425,6 +439,11 @@ async function run() {
     const keyIndexes = map.combined >= 0
         ? [map.combined]
         : ["city", "state", "county", "country"].map((r) => map[r]).filter((at) => at >= 0);
+    // The ZIP is part of the place, so it is part of the key: two rows saying Houston, TX with
+    // different ZIPs are two different points.
+    if (map.zip >= 0) {
+        keyIndexes.push(map.zip);
+    }
     const keyCells = (row, _map) => keyIndexes.map((at) => row[at]);
     const lookup = lookupMode
         ? createLookupTable(keyIndexes.map((at) => state.headers[at]))
@@ -610,8 +629,9 @@ async function run() {
     // question they raise is whether the gazetteer should be carrying such places at all.
     el("flagged").textContent = flagged
         ? flagged.toLocaleString() + " row" + (flagged === 1 ? "" : "s")
-            + " matched something worth checking - a former or minor place, or a name this tool had "
-            + "to adjust to find, such as one with a number stuck on the front. Each says so in the "
+            + " matched something worth checking - a former or minor place, a name this tool had "
+            + "to adjust to find, such as one with a number stuck on the front, or a ZIP that "
+            + "disagrees with the rest of the row. Each says so in the "
             + "Status column, prefixed \"Check:\". Filter on that to review them."
         : "";
     el("flagged").className = flagged ? "status warn" : "status";

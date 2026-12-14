@@ -50,7 +50,7 @@ Same column detection as the page, with overrides where the guess is wrong:
 
 | Option | |
 |---|---|
-| `--city=N --state=N --county=N --country=N` | zero-based column numbers |
+| `--city=N --state=N --county=N --country=N --zip=N` | zero-based column numbers |
 | `--combined=N` | one column holding `City\|State\|Country` |
 | `--no-header` | the first row is data |
 | `--default-country=USA` | used only where a row names no country |
@@ -169,6 +169,31 @@ Seoul||KOR                  →  resolves. The reason alpha-3 is preferred.
 
 Accepting comma at all is only safe because parsing runs right to left and every field is
 validated against the gazetteer, so the one case a comma cannot express fails loudly.
+
+### ZIP codes
+
+An optional ZIP column, read for rows in the fifty states and DC. A ZIP is finer than a town —
+Houston is one point in the gazetteer and 178 ZIPs at 100 different points — so where the ZIP
+is good enough it comes first:
+
+1. **A ZIP that agrees with the town, or a row with no town** — placed at the ZIP's centre.
+   *Agrees* means a place of that name lies within 20 km of the ZIP's point, which is true of
+   98.7% of US ZIPs and their own town. Match Type says `ZIP code centre`.
+2. **A ZIP that contradicts the town or the state** — still placed at the ZIP, the more
+   specific of the two, but marked `Check:` with both named, because either could be wrong.
+3. **A rough ZIP** — one GeoNames marks as estimated (1,096), or one sharing its point with
+   other ZIPs, as PO-box ZIPs do (4,326): the town wins, and the ZIP only chooses between
+   namesakes — the nearest, if it is within 15 km and the next is at least 3× as far. Only
+   where the town cannot be found at all is the row put at the ZIP, marked *Approximate*.
+4. **No usable ZIP** — placed by name exactly as without the column. `Springfield, USA` stays
+   ambiguous; `Springfield, USA, 62701` resolves, because the row now says which one.
+
+ZIP+4 is cut to five digits. A three- or four-digit ZIP is one Excel dropped the leading zero
+from, so it is restored and the row says so. Military mail (APO, FPO, DPO) is a route, not a
+place, and is ignored with a note. A postal code on a row from any other country — Puerto Rico
+included, which GeoNames files as its own country — is ignored without comment.
+
+The ZIP table is `dist/data/zip-US.js`, 1.3 MB, loaded only when a ZIP column is mapped.
 
 ### Why the state field is positional
 
@@ -316,6 +341,7 @@ query, so `Hanscom AFB` and `Hanscom Air Force Base` land on the same key.
 ```bash
 npm install
 node scripts/build-gazetteer.mjs <dir with GeoNames dumps>   # ~10 min, run when refreshing data
+node scripts/build-zips.mjs <dir with the postal US.txt>      # seconds
 node scripts/build-app.mjs                                    # instant
 node test/run-tests.mjs                                        # the resolver, needs the data
 node test/table-tests.mjs                                     # the file reader, needs nothing
@@ -325,7 +351,11 @@ The data step needs `allCountries.txt`, `admin1CodesASCII.txt`, `admin2Codes.txt
 `countryInfo.txt` from [download.geonames.org](https://download.geonames.org/export/dump/), plus
 `alternateNamesV2.txt` — without that last one the build still works, but places are
 reachable only by their primary name, so `Roma` and `München` will not resolve.
-It writes `dist/data/` — 305 MB across 248 shards, of which the US is 27.1 MB and most
+The ZIP step needs `US.txt` from [GeoNames' postal codes](https://download.geonames.org/export/zip/)
+— a different file from the place dump's `US.txt`, so keep them in separate folders — and writes
+`dist/data/zip-US.js`.
+
+The place step writes `dist/data/` — 305 MB across 248 shards, of which the US is 27.1 MB and most
 countries are under 1 MB. You only need this to refresh the data; to *use* the tool, take the
 release asset instead.
 

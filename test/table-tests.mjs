@@ -52,18 +52,23 @@ const real = "City|State|Country\nABANCAY||PER\n";
 check("pipe-delimited still splits", parseDelimited(real, sniffDelimiter(real)), [["City", "State", "Country"], ["ABANCAY", "", "PER"]]);
 
 console.log("\nColumn detection");
-check("separate columns", detectColumns(["City", "State", "Country"]), { city: 0, state: 1, county: -1, country: 2, combined: -1 });
-check("combined alone", detectColumns(["Location"]), { city: -1, state: -1, county: -1, country: -1, combined: 0 });
+check("separate columns", detectColumns(["City", "State", "Country"]), { city: 0, state: 1, county: -1, country: 2, combined: -1, zip: -1 });
+check("combined alone", detectColumns(["Location"]), { city: -1, state: -1, county: -1, country: -1, combined: 0, zip: -1 });
 /**
  * "LocationUID" contains "location" and comes first, so a single loose pass handed it the
  * combined role and every row tried to geocode "L-1". An exact name outranks a substring.
  */
-check("UID must not steal the combined role", detectColumns(["LocationUID", "Location"]), { city: -1, state: -1, county: -1, country: -1, combined: 1 });
-check("UID before separate columns", detectColumns(["LocationUID", "City", "State", "Country"]), { city: 1, state: 2, county: -1, country: 3, combined: -1 });
-check("loose names still match", detectColumns(["Shipment Location"]), { city: -1, state: -1, county: -1, country: -1, combined: 0 });
-check("city and country beat combined", detectColumns(["Location", "City", "Country"]), { city: 1, state: -1, county: -1, country: 2, combined: -1 });
-check("county does not become the state", detectColumns(["City", "County", "Country"]), { city: 0, state: -1, county: 1, country: 2, combined: -1 });
-check("nothing recognized", detectColumns(["A", "B"]), { city: -1, state: -1, county: -1, country: -1, combined: -1 });
+check("UID must not steal the combined role", detectColumns(["LocationUID", "Location"]), { city: -1, state: -1, county: -1, country: -1, combined: 1, zip: -1 });
+check("UID before separate columns", detectColumns(["LocationUID", "City", "State", "Country"]), { city: 1, state: 2, county: -1, country: 3, combined: -1, zip: -1 });
+check("loose names still match", detectColumns(["Shipment Location"]), { city: -1, state: -1, county: -1, country: -1, combined: 0, zip: -1 });
+check("city and country beat combined", detectColumns(["Location", "City", "Country"]), { city: 1, state: -1, county: -1, country: 2, combined: -1, zip: -1 });
+check("county does not become the state", detectColumns(["City", "County", "Country"]), { city: 0, state: -1, county: 1, country: 2, combined: -1, zip: -1 });
+check("nothing recognized", detectColumns(["A", "B"]), { city: -1, state: -1, county: -1, country: -1, combined: -1, zip: -1 });
+check("a ZIP column", detectColumns(["City", "State", "ZIP Code"]), { city: 0, state: 1, county: -1, country: -1, combined: -1, zip: 2 });
+check("ZIP by its other names", ["Zip", "zip_code", "ZIP+4", "Postal Code", "Postcode"].map((h) => detectColumns(["City", h]).zip), [1, 1, 1, 1, 1]);
+check("ZIP kept beside a combined column", detectColumns(["Location", "Zip"]), { city: -1, state: -1, county: -1, country: -1, combined: 0, zip: 1 });
+// "Postal Address" holds the whole address, and the combined role claims it first.
+check("a postal address is not a ZIP", detectColumns(["Postal Address"]), { city: -1, state: -1, county: -1, country: -1, combined: 0, zip: -1 });
 
 console.log("\nHeader detection");
 check("titles", looksLikeHeader(["City", "State", "Country"]), true);

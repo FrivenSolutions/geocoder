@@ -4,7 +4,7 @@
  *
  *   node scripts/geocode.mjs input.csv [output.csv] [options]
  *
- *     --city=N --state=N --county=N --country=N --combined=N   zero-based column overrides
+ *     --city=N --state=N --county=N --country=N --combined=N --zip=N   zero-based column overrides
  *     --no-header            the first row is data, not column titles
  *     --default-country=USA  used only where a row names no country
  *     --fallback=none|state|country
@@ -131,8 +131,8 @@ const hasHeader = flags["no-header"] ? false : looksLikeHeader(headRows[0]);
 const headers = hasHeader
     ? headRows[0].map((h, i) => String(h || "").trim() || "Column " + (i + 1))
     : headRows[0].map((_, i) => "Column " + (i + 1));
-const map = hasHeader ? detectColumns(headers) : { city: -1, state: -1, county: -1, country: -1, combined: -1 };
-for (const role of ["city", "state", "county", "country", "combined"]) {
+const map = hasHeader ? detectColumns(headers) : { city: -1, state: -1, county: -1, country: -1, combined: -1, zip: -1 };
+for (const role of ["city", "state", "county", "country", "combined", "zip"]) {
     if (flags[role] !== undefined) {
         map[role] = Number(flags[role]);
     }
@@ -149,6 +149,7 @@ const fieldsFor = (row) => {
         if (map.country >= 0 && String(row[map.country] || "").trim()) {
             parts.country = row[map.country];
         }
+        parts.zip = map.zip >= 0 ? row[map.zip] : "";
         return parts;
     }
     return {
@@ -156,12 +157,13 @@ const fieldsFor = (row) => {
         state: map.state >= 0 ? row[map.state] : "",
         county: map.county >= 0 ? row[map.county] : "",
         country: map.country >= 0 ? row[map.country] : "",
+        zip: map.zip >= 0 ? row[map.zip] : "",
     };
 };
 
 const sizeMb = (statSync(input).size / 1048576).toFixed(0);
 console.log("input       " + input + "  (" + sizeMb + " MB, " + delimiter.replace("\t", "tab") + " separated)");
-console.log("columns     " + ["city", "state", "county", "country", "combined"]
+console.log("columns     " + ["city", "state", "county", "country", "combined", "zip"]
     .filter((r) => map[r] >= 0).map((r) => r + "=" + headers[map[r]]).join("  "));
 
 // --- pass 1: which countries appear ---
@@ -189,6 +191,13 @@ console.log("countries   " + wanted.size + "  loading shards");
 for (const cc of [...wanted.keys()].sort()) {
     loadShard(cc);
 }
+if (map.zip >= 0 && wanted.has("US")) {
+    if (existsSync(join(dataDir, "zip-US.js"))) {
+        feed("zip-US.js");
+    } else {
+        console.log("            zip-US.js is not in the data folder - US rows are placed by name");
+    }
+}
 console.log("            heap " + Math.round(process.memoryUsage().heapUsed / 1048576) + " MB after shards");
 
 // --- pass 2: geocode and write ---
@@ -214,6 +223,9 @@ const lookupMode = (flags.format || "rows") === "lookup";
 const keyIndexes = map.combined >= 0
     ? [map.combined]
     : ["city", "state", "county", "country"].map((r) => map[r]).filter((at) => at >= 0);
+if (map.zip >= 0) {
+    keyIndexes.push(map.zip);
+}
 const lookup = lookupMode ? createLookupTable(keyIndexes.map((at) => headers[at])) : null;
 
 await write(CSV_BOM + toCsvRow(lookup ? lookup.header() : headers.concat(RESULT_COLUMNS)));

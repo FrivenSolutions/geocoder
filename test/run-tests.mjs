@@ -25,7 +25,7 @@ if (!existsSync(join(data, "index.js"))) {
 globalThis.window = globalThis;
 globalThis.document = { createElement: () => ({}), head: { appendChild: () => {} } };
 
-const { locate, splitCombined, resolveCountry, effectiveCountry } = await import("../src/locate.js");
+const { locate, splitCombined, resolveCountry, effectiveCountry, resultCells } = await import("../src/locate.js");
 const { getIndex } = await import("../src/gazetteer.js");
 
 const feed = (file) => new Function(readFileSync(join(data, file), "utf8"))();
@@ -407,5 +407,79 @@ check("a real match outranks the area centre", "Greenwood|IN|USA", [39.61, -86.1
     { ambiguity: "inhabited", ambiguousFallback: "area" });
 // Unambiguous rows are untouched by the setting.
 check("unambiguous row unaffected", "Lebanon|PA|USA", [40.3409, -76.4113], AREA);
+console.log("\nZIP codes");
+if (!existsSync(join(data, "zip-US.js"))) {
+    fail++;
+    console.log("  FAIL  zip-US.js is not in dist/data - run: node scripts/build-zips.mjs <GeoNames postal US.txt>");
+} else {
+    feed("zip-US.js");
+    need("DE");
+    need("PR");
+
+    /** Asserts the Match Type and Status a ZIP row comes back with, as well as where it lands. */
+    function checkZip(label, fields, expect) {
+        const got = locate(Object.assign({ city: "", state: "", county: "", country: "USA" }, fields), expect.options || {});
+        const cells = resultCells(got);
+        const status = cells[4];
+        let ok = true;
+        if (expect.at) {
+            ok = got.lat !== undefined && Math.abs(got.lat - expect.at[0]) < 0.01 && Math.abs(got.lon - expect.at[1]) < 0.01;
+        }
+        if (expect.kind && cells[3] !== expect.kind) {
+            ok = false;
+        }
+        if (expect.status !== undefined && !(expect.status === "OK" ? status === "OK" : status.includes(expect.status))) {
+            ok = false;
+        }
+        if (ok) {
+            pass++;
+            console.log("  ok    " + label.padEnd(42) + (cells[0] ? cells[0] + ", " + cells[1] + "  " : "") + cells[3] + "  " + status);
+        } else {
+            fail++;
+            console.log("  FAIL  " + label.padEnd(42) + cells.join(" | "));
+        }
+    }
+
+    // 1. A precise ZIP that agrees with the town: the ZIP's point, which is not the town's.
+    checkZip("ZIP agreeing with the town", { city: "Andover", state: "MA", zip: "01810" },
+        { at: [42.6496, -71.1565], kind: "ZIP code centre", status: "OK" });
+    checkZip("ZIP+4 cut to five", { city: "Andover", state: "MA", zip: "01810-1234" },
+        { at: [42.6496, -71.1565], status: "OK" });
+    checkZip("leading zero restored, and said", { city: "Andover", state: "MA", zip: "1810" },
+        { at: [42.6496, -71.1565], status: "leading zero" });
+    checkZip("a ZIP with no town", { zip: "02108" }, { at: [42.3576, -71.0684], kind: "ZIP code centre", status: "OK" });
+    // The canary. Without a ZIP it must stay ambiguous at every setting; with one, the row has
+    // said which Springfield it means, and resolving it is right.
+    checkZip("Springfield USA, no ZIP, still ambiguous", { city: "Springfield", zip: "" },
+        { status: "Ambiguous", options: { ambiguity: "inhabited", fallback: "country", ambiguousFallback: "area" } });
+    checkZip("Springfield USA with an Illinois ZIP", { city: "Springfield", zip: "62701" },
+        { at: [39.8000, -89.6495], kind: "ZIP code centre", status: "OK" });
+
+    // 2. A precise ZIP that contradicts the town: still the ZIP, but flagged.
+    checkZip("ZIP contradicting the town", { city: "Andover", state: "MA", zip: "02108" },
+        { at: [42.3576, -71.0684], kind: "ZIP code centre", status: 'Check: no "Andover" within 20 km of ZIP 02108' });
+    checkZip("ZIP contradicting the state", { city: "Springfield", state: "MA", zip: "65802" },
+        { at: [37.2117, -93.2990], kind: "ZIP code centre", status: "Check: the row says \"MA\" but ZIP 65802 is in Missouri" });
+    checkZip("town not in the gazetteer", { city: "Nowheresville", state: "MA", zip: "01810" },
+        { at: [42.6496, -71.1565], status: "is in the gazetteer" });
+
+    // 3. A rough ZIP - shared with other ZIPs, or estimated - gives way to the town.
+    checkZip("shared-point ZIP yields to the town", { city: "El Paso", state: "TX", zip: "79910" },
+        { at: [31.7587, -106.4869], kind: "second-order administrative seat (PPLA2)", status: "OK" });
+    checkZip("rough ZIP far from the town, flagged", { city: "Springfield", state: "MA", zip: "65801" },
+        { at: [42.1015, -72.5898], status: "the place name was used, because the ZIP's point is rough" });
+    checkZip("rough ZIP picks between namesakes", { city: "Hamilton", state: "MA", zip: "01936" },
+        { at: [42.6362, -70.8431], status: "nearest ZIP 01936" });
+    checkZip("rough ZIP when the town is unknown", { city: "Isle Of Springs", state: "ME", zip: "04549" },
+        { at: [44.0213, -69.5233], kind: "ZIP code centre", status: "Approximate" });
+
+    // 4. No usable ZIP: placed by name, saying why where the ZIP was something unexpected.
+    checkZip("not a ZIP", { city: "Andover", state: "MA", zip: "abc" }, { at: [42.6584, -71.1370], status: "not a US ZIP code" });
+    checkZip("unknown ZIP", { city: "Andover", state: "MA", zip: "99999" }, { at: [42.6584, -71.1370], status: "not in the ZIP data" });
+    checkZip("military mail", { city: "Andover", state: "MA", zip: "09007" }, { at: [42.6584, -71.1370], status: "military mail" });
+    checkZip("German postcode ignored", { city: "Ramstein Air Base", country: "DEU", zip: "66877" }, { at: [49.4333, 7.6000], status: "OK" });
+    checkZip("Puerto Rico ignored", { city: "San Juan", state: "PR", zip: "00901" }, { at: [18.4663, -66.1057], status: "OK" });
+}
+
 console.log("\n  " + pass + " passed, " + fail + " failed\n");
 process.exit(fail ? 1 : 0);

@@ -86,6 +86,36 @@ window.GAZIDX = function (raw) {
     index.ccIndex = new Map(raw.ccc.map((cc, i) => [cc, i]));
 };
 
+/**
+ * The ZIP table, written by scripts/build-zips.mjs. Kept apart from the place shards so a file
+ * with no ZIP column never loads it, and so it can be refreshed without the place import.
+ */
+const zipTables = new Map();
+
+window.GAZZIP = function (cc, payload) {
+    const codes = cumulative(payload.z);
+    const byZip = new Map();
+    for (let i = 0; i < codes.length; i++) {
+        byZip.set(codes[i], i);
+    }
+    zipTables.set(cc, {
+        scale: payload.scale,
+        byZip: byZip,
+        lat: cumulative(payload.lat),
+        lon: cumulative(payload.lon),
+        names: payload.n.split("\n"),
+        state: payload.s,
+        states: payload.st,
+        county: payload.c,
+        counties: payload.cn,
+        flags: payload.f,
+    });
+};
+
+export function getZips(cc) {
+    return zipTables.get(cc) || null;
+}
+
 window.GAZ = function (cc, payload) {
     shards.set(cc, {
         lon: cumulative(payload.lon),
@@ -133,4 +163,8 @@ export function loadIndex() {
 
 export function loadShard(cc) {
     return once(cc, base + cc + ".js", () => shards.has(cc));
+}
+
+export function loadZips(cc) {
+    return once("zip-" + cc, base + "zip-" + cc + ".js", () => zipTables.has(cc));
 }
