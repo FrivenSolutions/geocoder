@@ -79,7 +79,7 @@ docker compose up -d --build
 
 Then open `http://<host>:8231`. The build downloads the latest data release itself, so the
 clone does not need it. To pin a data version, pass
-`--build-arg DATA_URL=https://github.com/FrivenSolutions/geocoder/releases/download/v0.2.0/geocoder-data.zip`.
+`--build-arg DATA_URL=https://github.com/FrivenSolutions/geocoder/releases/download/v0.5.0/geocoder-data.zip`.
 
 The container is only nginx serving static files. Geocoding still runs in each visitor's
 browser, so uploaded spreadsheets never reach the server and a single small host can serve
